@@ -1,0 +1,85 @@
+#!/bin/sh
+# First boot: LAN 192.168.11.1/24, IPv6 disabled (NOT deleted).
+# Disabling keeps the wan6 interface definition intact so it can be
+# re-enabled later; deleting it is what suspected caused trouble.
+
+# --- LAN address (25.12 uses CIDR in ipaddr; a bare IP becomes /32) ---
+uci -q set network.lan.ipaddr='192.168.11.1/24'
+uci -q delete network.lan.netmask
+
+# --- IPv6 off by default ---
+# LAN side: no IPv6 assignment, no RA / DHCPv6 / NDP announcements
+uci -q set network.lan.ipv6='0'
+uci -q set dhcp.lan.ra='disabled'
+uci -q set dhcp.lan.dhcpv6='disabled'
+uci -q set dhcp.lan.ndp='disabled'
+uci -q set dhcp.lan.ra_management='0'
+
+# WAN side: disable wan6 interface if it exists (keep definition)
+if uci -q get network.wan6 >/dev/null; then
+ uci -q set network.wan6.disabled='1'
+ uci -q set network.wan6.auto='0'
+fi
+# DHCPv6 client section for wan6, if present: disable, do not delete
+if uci -q get dhcp.wan6 >/dev/null; then
+ uci -q set dhcp.wan6.ignore='1'
+fi
+
+# Packet Steering (RPS) on by default: spread packet processing
+# across cores. GRO is kernel-default, no setting needed.
+uci -q set network.globals.packet_steering='1'
+
+uci -q commit network
+uci -q commit dhcp
+
+# --- Network forwarding defaults ---
+# Software flow offloading ON, hardware offloading OFF ('s choice
+# 2026-12-09; hardware path was suspected in live-stream stutter tests).
+uci -q set firewall.@defaults[0].flow_offloading='1'
+uci -q set firewall.@defaults[0].flow_offloading_hw='0'
+# FullCone NAT (option honoured when kmod-nft-fullcone is present;
+# harmless unknown option otherwise).
+uci -q set firewall.@defaults[0].fullcone='1'
+uci -q commit firewall
+
+# BBR congestion control (kmod-tcp-bbr compiled in; sysctl file in
+# /etc/sysctl.d/99-skyfirewrt-net.conf applies it at boot).
+
+# --- Simplified Chinese UI + Shanghai timezone ---
+uci -q set luci.main.lang='zh_cn'
+uci -q commit luci
+uci -q set system.@system[0].hostname='SkyfireWrt'
+uci -q set system.@system[0].zonename='Asia/Shanghai'
+uci -q set system.@system[0].timezone='CST-8'
+uci -q commit system
+
+# --- Plug-and-play behind optical modem (modem dials, R4S WAN=DHCP) ---
+uci -q set network.wan.proto='dhcp'
+uci -q delete network.wan.username
+uci -q delete network.wan.password
+uci -q commit network
+
+# --- Root password: root ( ---
+printf 'root\nroot\n' | passwd root >/dev/null 2>&1 || true
+
+# --- HomeProxy installed but OFF by default (only OpenClash runs) ---
+if uci -q get homeproxy.config >/dev/null; then
+ uci -q set homeproxy.config.enabled='0'
+ uci -q commit homeproxy
+fi
+[ -x /etc/init.d/homeproxy ] && /etc/init.d/homeproxy disable >/dev/null 2>&1 || true
+
+# --- MaoFan defaults (if theme present): no update check, no Bing
+# wallpaper fetch, no auto STUN NAT probe ---
+if uci -q get maofan.main >/dev/null; then
+ uci -q set maofan.main.update_check='0'
+ uci -q set maofan.main.wallpaper_mode='gradient'
+ uci -q set maofan.main.auto_nat='0'
+ uci -q commit maofan
+fi
+if [ -d /www/luci-static/maofan ]; then
+ uci -q set luci.main.mediaurlbase='/luci-static/maofan'
+ uci -q commit luci
+fi
+
+exit 0

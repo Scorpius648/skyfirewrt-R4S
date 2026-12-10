@@ -1,0 +1,123 @@
+name: Build SkyfireWrt 25.12.2 R4S Enterprise
+
+# Manual trigger only. Nothing builds on push.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Checkout builder repo
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ack antlr3 asciidoc autoconf automake autopoint \
+            binutils bison build-essential bzip2 ccache clang cmake cpio curl \
+            device-tree-compiler flex gawk gcc-multilib g++-multilib gettext \
+            genisoimage git gperf haveged help2man intltool libc6-dev-i386 \
+            libelf-dev libfuse-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev \
+            libssl-dev libtool llvm lrzsz mkisofs msmtp nano ninja-build \
+            p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply \
+            python3-docutils python3-pyelftools qemu-utils re2c rsync scons \
+            squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip \
+            vim wget xmlto xxd zlib1g-dev zstd
+
+      - name: Clone official ImmortalWrt v25.12.2 (pinned tag)
+        run: |
+          git clone --depth 1 --branch v25.12.2 https://github.com/immortalwrt/immortalwrt.git openwrt
+          cd openwrt && git describe --tags --always && git rev-parse HEAD
+
+      - name: Update and install official feeds only
+        working-directory: openwrt
+        run: |
+          cat feeds.conf.default
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      # Belt-and-suspenders for Run #2 failure: rust 1.96.0 in the
+      # openwrt-25.12 packages feed sets llvm.download-ci-llvm=true, but
+      # the CI LLVM artifact now returns 404. YJIT is disabled in
+      # config.seed so rust should not build at all; if anything else
+      # pulls rust/host in, build LLVM locally instead of downloading.
+      - name: Patch rust feed to not download CI LLVM (404 workaround)
+        working-directory: openwrt
+        run: |
+          sed -i 's/--set=llvm\.download-ci-llvm=true/--set=llvm.download-ci-llvm=false/' feeds/packages/lang/rust/Makefile
+          grep -n 'download-ci-llvm' feeds/packages/lang/rust/Makefile
+          ! grep -q 'download-ci-llvm=true' feeds/packages/lang/rust/Makefile
+
+      - name: Add MaoFan theme packages (pinned commit, audited)
+        run: |
+          git clone https://github.com/huladabang/luci-theme-maofan.git maofan-src
+          cd maofan-src && git checkout 938b93a515b83aab98c50393a21174984af80de6
+          test "$(git rev-parse HEAD)" = "938b93a515b83aab98c50393a21174984af80de6"
+          cd ..
+          for pkg in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
+            cp -r "maofan-src/packages/$pkg" "openwrt/package/$pkg"
+            test -f "openwrt/package/$pkg/Makefile"
+          done
+          ls openwrt/package/ | grep maofan
+
+      - name: Apply config seed and first-boot overlay
+        run: |
+          cp config.seed openwrt/.config
+          cp -r files openwrt/files
+          cd openwrt && make defconfig
+
+      - name: Verify device and required packages survived defconfig
+        working-directory: openwrt
+        run: |
+          grep -q 'CONFIG_TARGET_rockchip_armv8_DEVICE_friendlyarm_nanopi-r4s-enterprise=y' .config
+          grep -qx 'CONFIG_TARGET_ROOTFS_SQUASHFS=y' .config || { echo 'ROOTFS is not SquashFS'; exit 1; }
+          grep -q 'CONFIG_PACKAGE_luci-app-openclash=y' .config
+          grep -qx '# CONFIG_RUBY_ENABLE_YJIT is not set' .config || { echo 'RUBY YJIT still enabled: rust/host would be pulled in (Run #2 404)'; exit 1; }
+          grep -q 'CONFIG_PACKAGE_tailscale=y' .config
+          grep -q 'CONFIG_PACKAGE_kmod-nft-offload=y' .config
+          grep -q 'CONFIG_PACKAGE_kmod-tcp-bbr=y' .config
+          grep -qx 'CONFIG_PACKAGE_irqbalance=y' .config || { echo 'MISSING required package: irqbalance'; exit 1; }
+          grep -qx 'CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y' .config || { echo 'MISSING required package: luci-i18n-firewall-zh-cn'; exit 1; }
+          for pkg in apk-openssl autocore automount base-files block-mount ca-bundle default-settings-chn dnsmasq-full dropbear fdisk firewall4 fstools kmod-gpio-button-hotplug kmod-nf-nathelper kmod-nft-offload libc libgcc libustream-openssl logd luci luci-app-cpufreq mkf2fs mtd netifd odhcp6c odhcpd-ipv6only partx-utils ppp ppp-mod-pppoe procd-ujail uboot-envtools uci uclient-fetch urandom-seed urngd kmod-r8169; do grep -qx "CONFIG_PACKAGE_${pkg}=y" .config || { echo "MISSING required preinstalled package: $pkg"; exit 1; }; done
+          # nftables is virtual: provided by nftables-json / nftables-nojson variants
+          grep -qxE 'CONFIG_PACKAGE_nftables(-json)?=y' .config || { echo 'MISSING required preinstalled package: nftables (or nftables-json variant)'; exit 1; }
+          echo 'All 37 official preinstalled packages present'
+          for pkg in luci-app-tailscale-community luci-app-adguardhome luci-app-upnp luci-app-nlbwmon luci-app-statistics luci-app-arpbind luci-app-ttyd luci-app-filebrowser-go luci-app-wol luci-app-samba4 luci-app-diskman luci-app-hd-idle luci-app-transmission luci-app-minidlna luci-app-autoreboot luci-app-package-manager luci-app-vlmcsd luci-app-acme htop kmod-usb-net-rndis kmod-usb-net-cdc-ether luci-app-homeproxy luci-proto-modemmanager luci-proto-qmi modemmanager uqmi kmod-usb-net-qmi-wwan kmod-usb-net-cdc-mbim kmod-usb-serial-option kmod-usb-serial usb-modeswitch luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do grep -qx "CONFIG_PACKAGE_${pkg}=y" .config || { echo "MISSING selected package: $pkg"; exit 1; }; done
+          echo 'All audited selected packages present'
+          grep -qx 'CONFIG_PACKAGE_kmod-nft-fullcone=y' .config || { echo 'MISSING required package: kmod-nft-fullcone'; exit 1; }
+          grep -qx 'CONFIG_PACKAGE_luci-ssl=y' .config || { echo 'MISSING required package: luci-ssl'; exit 1; }
+          grep -qx 'CONFIG_PACKAGE_luci-i18n-base-zh-cn=y' .config || { echo 'MISSING required package: luci-i18n-base-zh-cn'; exit 1; }
+          grep -qx 'CONFIG_VERSION_DIST="SkyfireWrt"' .config || { echo 'VERSION_DIST not SkyfireWrt'; exit 1; }
+          grep -qx 'CONFIG_VERSION_NUMBER="25.12.2"' .config || { echo 'VERSION_NUMBER not 25.12.2'; exit 1; }
+          grep -qx 'CONFIG_VERSION_REPO="https://downloads.immortalwrt.org/releases/25.12.2"' .config || { echo 'VERSION_REPO not pinned to official 25.12.2'; exit 1; }
+          for pkg in luci-i18n-adguardhome-zh-cn luci-i18n-upnp-zh-cn luci-i18n-nlbwmon-zh-cn luci-i18n-statistics-zh-cn luci-i18n-arpbind-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-wol-zh-cn luci-i18n-samba4-zh-cn luci-i18n-diskman-zh-cn luci-i18n-hd-idle-zh-cn luci-i18n-transmission-zh-cn luci-i18n-minidlna-zh-cn luci-i18n-autoreboot-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-vlmcsd-zh-cn luci-i18n-acme-zh-cn luci-i18n-tailscale-community-zh-cn luci-i18n-homeproxy-zh-cn luci-i18n-openclash-zh-cn luci-i18n-cpufreq-zh-cn luci-i18n-filebrowser-go-zh-cn; do grep -qx "CONFIG_PACKAGE_${pkg}=y" .config || echo "WARN missing i18n (page may stay English): $pkg"; done
+          grep -E 'CONFIG_TARGET_PROFILE|CONFIG_TARGET_ROOTFS_SQUASHFS|CONFIG_PACKAGE_luci-app-openclash|CONFIG_PACKAGE_tailscale' .config
+
+      - name: Download sources
+        working-directory: openwrt
+        run: make download -j8
+
+      - name: Compile
+        working-directory: openwrt
+        run: make -j"$(nproc)" || make -j1 V=s
+
+      - name: Collect SquashFS image and checksums
+        run: |
+          mkdir -p out
+          cp openwrt/bin/targets/rockchip/armv8/*friendlyarm_nanopi-r4s-enterprise-squashfs-sysupgrade.img.gz out/
+          cp openwrt/bin/targets/rockchip/armv8/*.manifest out/ 2>/dev/null || true
+          cp openwrt/.config out/build.config
+          cd out && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS && cat SHA256SUMS && ls -lh
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: skyfirewrt-25.12.2-r4s-enterprise-squashfs
+          path: out/
+          retention-days: 14
