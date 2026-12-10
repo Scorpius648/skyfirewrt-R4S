@@ -22,6 +22,15 @@
 - 💾 SquashFS 镜像，可恢复出厂设置
 - 💽 提供 1G 和 5G 两个版本，系统分区都已提前扩容
 
+## 🖼️ 界面预览
+
+![状态](assets/screenshots/status.png)
+
+| | | |
+|---|---|---|
+| <img src="assets/screenshots/menu-status.png" width="260"> | <img src="assets/screenshots/menu-system.png" width="260"> | <img src="assets/screenshots/menu-services.png" width="260"> |
+| <img src="assets/screenshots/menu-nas.png" width="260"> | <img src="assets/screenshots/menu-network.png" width="260"> | <img src="assets/screenshots/menu-data.png" width="260"> |
+
 ## 📟 适用机型
 
 | 机型 | 说明 |
