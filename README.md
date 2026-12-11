@@ -10,7 +10,7 @@
 ![Device](https://img.shields.io/badge/NanoPi_R4S-Enterprise-f0883e?style=flat-square)
 ![SquashFS](https://img.shields.io/badge/SquashFS-只读镜像-3fb950?style=flat-square)
 ![中文](https://img.shields.io/badge/界面-简体中文-f85149?style=flat-square)
-![Downloads](https://img.shields.io/github/downloads/Scorpius648/skyfirewrt-R4S/total?style=flat-square&color=8957e5&label=下载量)
+
 
 基于 ImmortalWrt 官方 v25.12.2 自编译
 
