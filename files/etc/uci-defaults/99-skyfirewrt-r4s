@@ -82,4 +82,22 @@ if [ -d /www/luci-static/maofan ]; then
  uci -q commit luci
 fi
 
+# --- Plus tier extras: installed but OFF by default ---
+# Only OpenClash runs by default; enable one proxy at a time.
+for svc in passwall daed smartdns https-dns-proxy banip zerotier ddns-go sqm pbr mwan3 frpc cloudflared openvpn aria2 netdata watchcat syncthing rclone; do
+ [ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable >/dev/null 2>&1 || true
+done
+if uci -q get passwall.@global[0] >/dev/null; then
+ uci -q set passwall.@global[0].enabled='0'
+ uci -q commit passwall
+fi
+if uci -q get daed.config >/dev/null; then
+ uci -q set daed.config.enabled='0'
+ uci -q commit daed
+fi
+if uci -q get smartdns.@smartdns[0] >/dev/null; then
+ uci -q set smartdns.@smartdns[0].enabled='0'
+ uci -q commit smartdns
+fi
+
 exit 0
