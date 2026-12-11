@@ -81,10 +81,18 @@ jobs:
 
       - name: Add MaoFan theme packages (pinned commit, audited)
         run: |
-          git clone https://github.com/huladabang/luci-theme-maofan.git maofan-src
-          cd maofan-src && git checkout 938b93a515b83aab98c50393a21174984af80de6
-          test "$(git rev-parse HEAD)" = "938b93a515b83aab98c50393a21174984af80de6"
-          cd ..
+          # Shallow-fetch the pinned commit only, with retries: a full
+          # clone hung >1h and died on a cancelled HTTP/2 stream in
+          # run 48878907727 (docker tier, OpenClash step).
+          sha=938b93a515b83aab98c50393a21174984af80de6
+          ok=0
+          for attempt in 1 2 3 4 5; do
+            rm -rf maofan-src && mkdir maofan-src
+            if (cd maofan-src && git init -q && git remote add origin https://github.com/huladabang/luci-theme-maofan.git && timeout 300 git -c http.version=HTTP/1.1 fetch --depth 1 origin "$sha" && git checkout -q FETCH_HEAD); then ok=1; break; fi
+            echo "MaoFan fetch attempt $attempt failed, retrying"; sleep 15
+          done
+          [ "$ok" -eq 1 ] || { echo 'MaoFan fetch failed after 5 attempts'; exit 1; }
+          test "$(git -C maofan-src rev-parse HEAD)" = "$sha"
           for pkg in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
             cp -r "maofan-src/packages/$pkg" "openwrt/package/$pkg"
             test -f "openwrt/package/$pkg/Makefile"
@@ -92,11 +100,19 @@ jobs:
 
       - name: Replace feed OpenClash with upstream v0.48.002 (pinned)
         run: |
-          git clone https://github.com/vernesong/OpenClash.git openclash-src
-          cd openclash-src && git checkout e553e82e01c697aefbe1555261a503f425e00ccd
-          test "$(git rev-parse HEAD)" = "e553e82e01c697aefbe1555261a503f425e00ccd"
-          grep -qx 'PKG_VERSION:=0.48.002' luci-app-openclash/Makefile
-          cd ..
+          # Shallow-fetch the pinned commit only, with retries: the
+          # previous full clone hung 1h18m then died (curl 92 HTTP/2
+          # stream CANCEL, early EOF) in run 48878907727 docker tier.
+          sha=e553e82e01c697aefbe1555261a503f425e00ccd
+          ok=0
+          for attempt in 1 2 3 4 5; do
+            rm -rf openclash-src && mkdir openclash-src
+            if (cd openclash-src && git init -q && git remote add origin https://github.com/vernesong/OpenClash.git && timeout 300 git -c http.version=HTTP/1.1 fetch --depth 1 origin "$sha" && git checkout -q FETCH_HEAD); then ok=1; break; fi
+            echo "OpenClash fetch attempt $attempt failed, retrying"; sleep 15
+          done
+          [ "$ok" -eq 1 ] || { echo 'OpenClash fetch failed after 5 attempts'; exit 1; }
+          test "$(git -C openclash-src rev-parse HEAD)" = "$sha"
+          grep -qx 'PKG_VERSION:=0.48.002' openclash-src/luci-app-openclash/Makefile
           feed_dir=openwrt/feeds/luci/applications/luci-app-openclash
           test -d "$feed_dir" || { echo "feed OpenClash dir missing: $feed_dir"; exit 1; }
           grep -E '^PKG_VERSION' "$feed_dir/Makefile" || true
