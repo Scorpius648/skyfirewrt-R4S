@@ -1,6 +1,11 @@
-name: Build SkyfireWrt 25.12.2 R4S Enterprise
+name: Build SkyfireWrt 25.12.2 R4S All Variants 1G
 
 # Manual trigger only. Nothing builds on push.
+# Two parallel jobs:
+#   full     - enterprise + R4SE, full plugin set (config.seed)
+#   standard - standard variant slim build for 1GB RAM
+#              (config-standard.seed: base + theme + OpenClash only)
+# A merge job then combines both into one artifact with SHA256SUMS-1G.
 on:
   workflow_dispatch:
 
@@ -9,8 +14,23 @@ permissions:
 
 jobs:
   build:
+    name: build (${{ matrix.variant }})
     runs-on: ubuntu-24.04
     timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: full
+            config: config.seed
+            devices: "friendlyarm_nanopi-r4s-enterprise friendlyarm_nanopi-r4se"
+            artifact: skyfirewrt-25.12.2-r4s-full-1g-squashfs
+            buildconfig: build-1G-full.config
+          - variant: standard
+            config: config-standard.seed
+            devices: "friendlyarm_nanopi-r4s"
+            artifact: skyfirewrt-25.12.2-r4s-standard-1g-squashfs
+            buildconfig: build-1G-standard.config
     steps:
       - name: Checkout builder repo
         uses: actions/checkout@v4
@@ -44,8 +64,8 @@ jobs:
 
       # Belt-and-suspenders for Run #2 failure: rust 1.96.0 in the
       # openwrt-25.12 packages feed sets llvm.download-ci-llvm=true, but
-      # the CI LLVM artifact now returns 404. YJIT is disabled in
-      # config.seed so rust should not build at all; if anything else
+      # the CI LLVM artifact now returns 404. YJIT is disabled in both
+      # config seeds so rust should not build at all; if anything else
       # pulls rust/host in, build LLVM locally instead of downloading.
       - name: Patch rust feed to not download CI LLVM (404 workaround)
         working-directory: openwrt
@@ -68,36 +88,50 @@ jobs:
 
       - name: Apply config seed and first-boot overlay
         run: |
-          cp config.seed openwrt/.config
+          cp "${{ matrix.config }}" openwrt/.config
           cp -r files openwrt/files
           cd openwrt && make defconfig
 
       - name: Verify device and required packages survived defconfig
         working-directory: openwrt
         run: |
-          grep -q 'CONFIG_TARGET_rockchip_armv8_DEVICE_friendlyarm_nanopi-r4s-enterprise=y' .config
+          grep -qx 'CONFIG_TARGET_ROOTFS_PARTSIZE=1024' .config || { echo 'ROOTFS_PARTSIZE is not 1024 (1G)'; exit 1; }
           grep -qx 'CONFIG_TARGET_ROOTFS_SQUASHFS=y' .config || { echo 'ROOTFS is not SquashFS'; exit 1; }
-          grep -q 'CONFIG_PACKAGE_luci-app-openclash=y' .config
+          grep -qx 'CONFIG_PACKAGE_luci-app-openclash=y' .config || { echo 'MISSING OpenClash'; exit 1; }
           grep -qx '# CONFIG_RUBY_ENABLE_YJIT is not set' .config || { echo 'RUBY YJIT still enabled: rust/host would be pulled in (Run #2 404)'; exit 1; }
-          grep -q 'CONFIG_PACKAGE_tailscale=y' .config
-          grep -q 'CONFIG_PACKAGE_kmod-nft-offload=y' .config
-          grep -q 'CONFIG_PACKAGE_kmod-tcp-bbr=y' .config
+          grep -qx 'CONFIG_PACKAGE_kmod-nft-offload=y' .config || { echo 'MISSING kmod-nft-offload'; exit 1; }
+          grep -qx 'CONFIG_PACKAGE_kmod-tcp-bbr=y' .config || { echo 'MISSING kmod-tcp-bbr'; exit 1; }
           grep -qx 'CONFIG_PACKAGE_irqbalance=y' .config || { echo 'MISSING required package: irqbalance'; exit 1; }
           grep -qx 'CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y' .config || { echo 'MISSING required package: luci-i18n-firewall-zh-cn'; exit 1; }
           for pkg in apk-openssl autocore automount base-files block-mount ca-bundle default-settings-chn dnsmasq-full dropbear fdisk firewall4 fstools kmod-gpio-button-hotplug kmod-nf-nathelper kmod-nft-offload libc libgcc libustream-openssl logd luci luci-app-cpufreq mkf2fs mtd netifd odhcp6c odhcpd-ipv6only partx-utils ppp ppp-mod-pppoe procd-ujail uboot-envtools uci uclient-fetch urandom-seed urngd kmod-r8169; do grep -qx "CONFIG_PACKAGE_${pkg}=y" .config || { echo "MISSING required preinstalled package: $pkg"; exit 1; }; done
           # nftables is virtual: provided by nftables-json / nftables-nojson variants
           grep -qxE 'CONFIG_PACKAGE_nftables(-json)?=y' .config || { echo 'MISSING required preinstalled package: nftables (or nftables-json variant)'; exit 1; }
           echo 'All 37 official preinstalled packages present'
-          for pkg in luci-app-tailscale-community luci-app-adguardhome luci-app-upnp luci-app-nlbwmon luci-app-statistics luci-app-arpbind luci-app-ttyd luci-app-filebrowser-go luci-app-wol luci-app-samba4 luci-app-diskman luci-app-hd-idle luci-app-transmission luci-app-minidlna luci-app-autoreboot luci-app-package-manager luci-app-vlmcsd luci-app-acme htop kmod-usb-net-rndis kmod-usb-net-cdc-ether luci-app-homeproxy luci-proto-modemmanager luci-proto-qmi modemmanager uqmi kmod-usb-net-qmi-wwan kmod-usb-net-cdc-mbim kmod-usb-serial-option kmod-usb-serial usb-modeswitch luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do grep -qx "CONFIG_PACKAGE_${pkg}=y" .config || { echo "MISSING selected package: $pkg"; exit 1; }; done
-          echo 'All audited selected packages present'
           grep -qx 'CONFIG_PACKAGE_kmod-nft-fullcone=y' .config || { echo 'MISSING required package: kmod-nft-fullcone'; exit 1; }
           grep -qx 'CONFIG_PACKAGE_luci-ssl=y' .config || { echo 'MISSING required package: luci-ssl'; exit 1; }
           grep -qx 'CONFIG_PACKAGE_luci-i18n-base-zh-cn=y' .config || { echo 'MISSING required package: luci-i18n-base-zh-cn'; exit 1; }
           grep -qx 'CONFIG_VERSION_DIST="SkyfireWrt"' .config || { echo 'VERSION_DIST not SkyfireWrt'; exit 1; }
           grep -qx 'CONFIG_VERSION_NUMBER="25.12.2"' .config || { echo 'VERSION_NUMBER not 25.12.2'; exit 1; }
           grep -qx 'CONFIG_VERSION_REPO="https://downloads.immortalwrt.org/releases/25.12.2"' .config || { echo 'VERSION_REPO not pinned to official 25.12.2'; exit 1; }
-          for pkg in luci-i18n-adguardhome-zh-cn luci-i18n-upnp-zh-cn luci-i18n-nlbwmon-zh-cn luci-i18n-statistics-zh-cn luci-i18n-arpbind-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-wol-zh-cn luci-i18n-samba4-zh-cn luci-i18n-diskman-zh-cn luci-i18n-hd-idle-zh-cn luci-i18n-transmission-zh-cn luci-i18n-minidlna-zh-cn luci-i18n-autoreboot-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-vlmcsd-zh-cn luci-i18n-acme-zh-cn luci-i18n-tailscale-community-zh-cn luci-i18n-homeproxy-zh-cn luci-i18n-openclash-zh-cn luci-i18n-cpufreq-zh-cn luci-i18n-filebrowser-go-zh-cn; do grep -qx "CONFIG_PACKAGE_${pkg}=y" .config || echo "WARN missing i18n (page may stay English): $pkg"; done
-          grep -E 'CONFIG_TARGET_PROFILE|CONFIG_TARGET_ROOTFS_SQUASHFS|CONFIG_PACKAGE_luci-app-openclash|CONFIG_PACKAGE_tailscale' .config
+          if [ "${{ matrix.variant }}" = "full" ]; then
+            grep -qx 'CONFIG_TARGET_MULTI_PROFILE=y' .config || { echo 'MULTI_PROFILE not enabled'; exit 1; }
+            grep -qx 'CONFIG_TARGET_PER_DEVICE_ROOTFS=y' .config || { echo 'PER_DEVICE_ROOTFS not enabled'; exit 1; }
+            for dev in friendlyarm_nanopi-r4s-enterprise friendlyarm_nanopi-r4se; do grep -qx "CONFIG_TARGET_DEVICE_rockchip_armv8_DEVICE_${dev}=y" .config || { echo "MISSING device profile: $dev"; exit 1; }; done
+            echo 'Enterprise + R4SE device profiles present'
+            grep -qx 'CONFIG_PACKAGE_tailscale=y' .config || { echo 'MISSING tailscale (full build)'; exit 1; }
+            for pkg in luci-app-tailscale-community luci-app-adguardhome luci-app-upnp luci-app-nlbwmon luci-app-statistics luci-app-arpbind luci-app-ttyd luci-app-filebrowser-go luci-app-wol luci-app-samba4 luci-app-diskman luci-app-hd-idle luci-app-transmission luci-app-minidlna luci-app-autoreboot luci-app-package-manager luci-app-vlmcsd luci-app-acme htop kmod-usb-net-rndis kmod-usb-net-cdc-ether luci-app-homeproxy luci-proto-modemmanager luci-proto-qmi modemmanager uqmi kmod-usb-net-qmi-wwan kmod-usb-net-cdc-mbim kmod-usb-serial-option kmod-usb-serial usb-modeswitch luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do grep -qx "CONFIG_PACKAGE_${pkg}=y" .config || { echo "MISSING selected package: $pkg"; exit 1; }; done
+            echo 'All audited selected packages present (full)'
+            for pkg in luci-i18n-adguardhome-zh-cn luci-i18n-upnp-zh-cn luci-i18n-nlbwmon-zh-cn luci-i18n-statistics-zh-cn luci-i18n-arpbind-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-wol-zh-cn luci-i18n-samba4-zh-cn luci-i18n-diskman-zh-cn luci-i18n-hd-idle-zh-cn luci-i18n-transmission-zh-cn luci-i18n-minidlna-zh-cn luci-i18n-autoreboot-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-vlmcsd-zh-cn luci-i18n-acme-zh-cn luci-i18n-tailscale-community-zh-cn luci-i18n-homeproxy-zh-cn luci-i18n-openclash-zh-cn luci-i18n-cpufreq-zh-cn luci-i18n-filebrowser-go-zh-cn; do grep -qx "CONFIG_PACKAGE_${pkg}=y" .config || echo "WARN missing i18n (page may stay English): $pkg"; done
+          else
+            grep -qx 'CONFIG_TARGET_rockchip_armv8_DEVICE_friendlyarm_nanopi-r4s=y' .config || { echo 'MISSING standard device profile'; exit 1; }
+            echo 'Standard device profile present (slim)'
+            for pkg in luci-theme-maofan luci-app-maofan maofan-data maofan-stun luci-app-package-manager luci-i18n-package-manager-zh-cn luci-i18n-openclash-zh-cn luci-app-upnp luci-app-arpbind luci-app-ttyd luci-app-wol luci-app-autoreboot htop; do grep -qx "CONFIG_PACKAGE_${pkg}=y" .config || { echo "MISSING slim package: $pkg"; exit 1; }; done
+            echo 'Slim essentials present: theme, OpenClash, package manager'
+            for pkg in luci-app-homeproxy tailscale luci-app-tailscale-community luci-app-adguardhome luci-app-samba4 luci-app-transmission luci-app-minidlna luci-app-diskman luci-app-hd-idle luci-app-filebrowser-go luci-app-nlbwmon luci-app-statistics luci-app-acme luci-app-vlmcsd modemmanager luci-proto-modemmanager luci-proto-qmi uqmi usb-modeswitch kmod-usb-net-rndis kmod-usb-net-cdc-ether kmod-usb-net-qmi-wwan kmod-usb-net-cdc-mbim; do if grep -qx "CONFIG_PACKAGE_${pkg}=y" .config; then echo "SLIM VIOLATION, should be removed: $pkg"; exit 1; fi; done
+            echo 'Slim removals verified absent'
+            for pkg in luci-i18n-upnp-zh-cn luci-i18n-arpbind-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-wol-zh-cn luci-i18n-autoreboot-zh-cn luci-i18n-cpufreq-zh-cn; do grep -qx "CONFIG_PACKAGE_${pkg}=y" .config || echo "WARN missing i18n (page may stay English): $pkg"; done
+          fi
+          grep -E 'CONFIG_TARGET_(MULTI_PROFILE|PER_DEVICE_ROOTFS|DEVICE_rockchip|rockchip_armv8_DEVICE|ROOTFS_PARTSIZE|ROOTFS_SQUASHFS)|CONFIG_PACKAGE_luci-app-openclash|CONFIG_PACKAGE_tailscale' .config || true
 
       - name: Download sources
         working-directory: openwrt
@@ -107,17 +141,56 @@ jobs:
         working-directory: openwrt
         run: make -j"$(nproc)" || make -j1 V=s
 
-      - name: Collect SquashFS image and checksums
+      - name: Collect SquashFS images
         run: |
           mkdir -p out
-          cp openwrt/bin/targets/rockchip/armv8/*friendlyarm_nanopi-r4s-enterprise-squashfs-sysupgrade.img.gz out/
-          cp openwrt/bin/targets/rockchip/armv8/*.manifest out/ 2>/dev/null || true
-          cp openwrt/.config out/build.config
-          cd out && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS && cat SHA256SUMS && ls -lh
+          # -1G suffix matches the existing Release naming; fail loudly
+          # if any expected variant image/manifest is missing.
+          for dev in ${{ matrix.devices }}; do
+            img="openwrt/bin/targets/rockchip/armv8/skyfirewrt-25.12.2-rockchip-armv8-${dev}-squashfs-sysupgrade.img.gz"
+            man="openwrt/bin/targets/rockchip/armv8/skyfirewrt-25.12.2-rockchip-armv8-${dev}.manifest"
+            test -f "$img" || { echo "MISSING image: $img"; ls -lh openwrt/bin/targets/rockchip/armv8/; exit 1; }
+            test -f "$man" || { echo "MISSING manifest: $man"; ls -lh openwrt/bin/targets/rockchip/armv8/; exit 1; }
+            cp "$img" "out/skyfirewrt-25.12.2-rockchip-armv8-${dev}-squashfs-sysupgrade-1G.img.gz"
+            cp "$man" "out/skyfirewrt-25.12.2-rockchip-armv8-${dev}-1G.manifest"
+          done
+          cp openwrt/.config "out/${{ matrix.buildconfig }}"
+          ls -lh out/
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: skyfirewrt-25.12.2-r4s-enterprise-squashfs
+          name: ${{ matrix.artifact }}
+          path: out/
+          retention-days: 14
+
+  merge:
+    name: merge all variants
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Download both build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: skyfirewrt-25.12.2-r4s-*-1g-squashfs
+          path: out
+          merge-multiple: true
+
+      - name: Verify all 3 variants and write checksums
+        run: |
+          ls -lh out/
+          for dev in friendlyarm_nanopi-r4s friendlyarm_nanopi-r4s-enterprise friendlyarm_nanopi-r4se; do
+            test -f "out/skyfirewrt-25.12.2-rockchip-armv8-${dev}-squashfs-sysupgrade-1G.img.gz" || { echo "MISSING merged image: $dev"; exit 1; }
+            test -f "out/skyfirewrt-25.12.2-rockchip-armv8-${dev}-1G.manifest" || { echo "MISSING merged manifest: $dev"; exit 1; }
+          done
+          test -f out/build-1G-full.config || { echo 'MISSING build-1G-full.config'; exit 1; }
+          test -f out/build-1G-standard.config || { echo 'MISSING build-1G-standard.config'; exit 1; }
+          cd out && find . -maxdepth 1 -type f ! -name 'SHA256SUMS-1G' -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS-1G && cat SHA256SUMS-1G && ls -lh
+
+      - name: Upload combined firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: skyfirewrt-25.12.2-r4s-all-variants-1g-squashfs
           path: out/
           retention-days: 14
