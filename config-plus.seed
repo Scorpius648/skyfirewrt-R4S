@@ -116,6 +116,14 @@ CONFIG_PACKAGE_maofan-data=y
 CONFIG_PACKAGE_maofan-stun=y
 CONFIG_PACKAGE_luci-app-passwall=y
 CONFIG_PACKAGE_luci-app-daed=y
+# daed is an eBPF package: it needs the BPF (LLVM) toolchain selected
+# or defconfig silently drops luci-app-daed (run 48893657218 plus/docker
+# failed the seed-package check for exactly this). BTF/BPF_EVENTS are
+# required at runtime (see daed Makefile) and default on for rockchip;
+# pin them explicitly so they cannot drift off.
+CONFIG_BPF_TOOLCHAIN_BUILD_LLVM=y
+CONFIG_KERNEL_DEBUG_INFO_BTF=y
+CONFIG_KERNEL_BPF_EVENTS=y
 CONFIG_PACKAGE_luci-app-smartdns=y
 CONFIG_PACKAGE_luci-app-https-dns-proxy=y
 CONFIG_PACKAGE_luci-app-banip=y
