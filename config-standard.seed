@@ -1,0 +1,112 @@
+# ImmortalWrt 25.12.2 - NanoPi R4S standard (friendlyarm_nanopi-r4s,
+# 1GB/4GB), slim build for 1GB RAM: base system + MaoFan theme +
+# OpenClash only proxy + package manager for custom installs.
+# Enterprise / R4SE use config.seed (full plugins).
+# Seed config: copy to .config then `make defconfig` expands it.
+CONFIG_TARGET_rockchip=y
+CONFIG_TARGET_rockchip_armv8=y
+CONFIG_TARGET_rockchip_armv8_DEVICE_friendlyarm_nanopi-r4s=y
+
+# SquashFS read-only rootfs + overlay (; factory reset available, extroot for expansion
+CONFIG_TARGET_ROOTFS_SQUASHFS=y
+# CONFIG_TARGET_ROOTFS_EXT4FS is not set
+CONFIG_TARGET_ROOTFS_PARTSIZE=1024
+
+# Official default preinstalled packages (37, 
+CONFIG_PACKAGE_apk-openssl=y
+CONFIG_PACKAGE_autocore=y
+CONFIG_PACKAGE_automount=y
+CONFIG_PACKAGE_base-files=y
+CONFIG_PACKAGE_block-mount=y
+CONFIG_PACKAGE_ca-bundle=y
+CONFIG_PACKAGE_default-settings-chn=y
+CONFIG_PACKAGE_dnsmasq-full=y
+CONFIG_PACKAGE_dropbear=y
+CONFIG_PACKAGE_fdisk=y
+CONFIG_PACKAGE_firewall4=y
+CONFIG_PACKAGE_fstools=y
+CONFIG_PACKAGE_kmod-gpio-button-hotplug=y
+CONFIG_PACKAGE_kmod-nf-nathelper=y
+CONFIG_PACKAGE_kmod-nft-offload=y
+CONFIG_PACKAGE_libc=y
+CONFIG_PACKAGE_libgcc=y
+CONFIG_PACKAGE_libustream-openssl=y
+CONFIG_PACKAGE_logd=y
+CONFIG_PACKAGE_luci=y
+CONFIG_PACKAGE_luci-app-cpufreq=y
+CONFIG_PACKAGE_mkf2fs=y
+CONFIG_PACKAGE_mtd=y
+CONFIG_PACKAGE_netifd=y
+# nftables is a virtual package provided by nftables-json / nftables-nojson
+# variants; firewall4 depends on nftables-json, so select that variant.
+CONFIG_PACKAGE_nftables-json=y
+CONFIG_PACKAGE_odhcp6c=y
+CONFIG_PACKAGE_odhcpd-ipv6only=y
+CONFIG_PACKAGE_partx-utils=y
+CONFIG_PACKAGE_ppp=y
+CONFIG_PACKAGE_ppp-mod-pppoe=y
+CONFIG_PACKAGE_procd-ujail=y
+CONFIG_PACKAGE_uboot-envtools=y
+CONFIG_PACKAGE_uci=y
+CONFIG_PACKAGE_uclient-fetch=y
+CONFIG_PACKAGE_urandom-seed=y
+CONFIG_PACKAGE_urngd=y
+CONFIG_PACKAGE_kmod-r8169=y
+
+# LuCI + Chinese
+CONFIG_PACKAGE_luci-ssl=y
+CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
+
+# Base essentials reserved pending 's plugin selection
+CONFIG_PACKAGE_luci-app-openclash=y
+# OpenClash depends on ruby; ruby YJIT defaults ON on aarch64 and its
+# PKG_BUILD_DEPENDS pulls rust/host, whose 1.96.0 LLVM CI download 404s
+# (Run #2 failure). OpenClash only uses ruby for YAML parsing, YJIT is
+# not needed -- disable it so rust is not built at all.
+# CONFIG_RUBY_ENABLE_YJIT is not set
+
+# Network forwarding defaults (: software flow
+# offloading + FullCone NAT + BBR. No CPU overclocking.
+CONFIG_PACKAGE_kmod-nft-fullcone=y
+CONFIG_PACKAGE_kmod-tcp-bbr=y
+# irqbalance: spread NIC interrupts across 6 cores (
+CONFIG_PACKAGE_irqbalance=y
+
+# 
+# Lightweight extras kept for the standard variant
+CONFIG_PACKAGE_luci-app-upnp=y
+CONFIG_PACKAGE_luci-app-arpbind=y
+CONFIG_PACKAGE_luci-app-ttyd=y
+CONFIG_PACKAGE_luci-app-wol=y
+CONFIG_PACKAGE_luci-app-autoreboot=y
+CONFIG_PACKAGE_luci-app-package-manager=y
+CONFIG_PACKAGE_htop=y
+# Chinese i18n where official feed provides it (best-effort; main pkgs validated)
+CONFIG_PACKAGE_luci-i18n-upnp-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-arpbind-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-wol-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-autoreboot-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn=y
+# Maximize Chinese UI (: remaining LuCI apps
+CONFIG_PACKAGE_luci-i18n-openclash-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-cpufreq-zh-cn=y
+# Proxy: OpenClash only on the standard variant (no HomeProxy/Tailscale).
+# No EC20/modem or USB tethering drivers on the standard variant;
+# install later via package manager if needed.
+# MaoFan theme (authorized 2026-12-09; audited v1.2.0 commit
+# 938b93a515b83aab98c50393a21174984af80de6; external calls default OFF
+# in first-boot script). Packages copied in by workflow step.
+CONFIG_PACKAGE_luci-theme-maofan=y
+CONFIG_PACKAGE_luci-app-maofan=y
+CONFIG_PACKAGE_maofan-data=y
+CONFIG_PACKAGE_maofan-stun=y
+# System display name: SkyfireWrt (天火) 25.12.2 (.
+# Version number unchanged; package repo pinned to official ImmortalWrt
+# 25.12.2 so the software store source does not break.
+CONFIG_IMAGEOPT=y
+CONFIG_VERSIONOPT=y
+CONFIG_VERSION_DIST="SkyfireWrt"
+CONFIG_VERSION_NUMBER="25.12.2"
+CONFIG_VERSION_REPO="https://downloads.immortalwrt.org/releases/25.12.2"

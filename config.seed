@@ -1,8 +1,18 @@
-# ImmortalWrt 25.12.2 - NanoPi R4S Enterprise (friendlyarm_nanopi-r4s-enterprise)
+# ImmortalWrt 25.12.2 - NanoPi R4S full-plugin variants:
+#   friendlyarm_nanopi-r4s-enterprise (enterprise, EEPROM MAC)
+#   friendlyarm_nanopi-r4se           (eMMC)
+# Standard variant uses config-standard.seed (slim, 1GB RAM).
 # Seed config: copy to .config then `make defconfig` expands it.
+# Multi-profile stub must be complete before defconfig so per-device
+# rootfs package defaults are computed correctly (target-metadata.pl).
 CONFIG_TARGET_rockchip=y
 CONFIG_TARGET_rockchip_armv8=y
-CONFIG_TARGET_rockchip_armv8_DEVICE_friendlyarm_nanopi-r4s-enterprise=y
+CONFIG_TARGET_MULTI_PROFILE=y
+CONFIG_TARGET_PER_DEVICE_ROOTFS=y
+CONFIG_TARGET_DEVICE_rockchip_armv8_DEVICE_friendlyarm_nanopi-r4s-enterprise=y
+CONFIG_TARGET_DEVICE_PACKAGES_rockchip_armv8_DEVICE_friendlyarm_nanopi-r4s-enterprise=""
+CONFIG_TARGET_DEVICE_rockchip_armv8_DEVICE_friendlyarm_nanopi-r4se=y
+CONFIG_TARGET_DEVICE_PACKAGES_rockchip_armv8_DEVICE_friendlyarm_nanopi-r4se=""
 
 # SquashFS read-only rootfs + overlay (; factory reset available, extroot for expansion
 CONFIG_TARGET_ROOTFS_SQUASHFS=y
