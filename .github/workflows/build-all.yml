@@ -1,0 +1,255 @@
+name: Build SkyfireWrt 25.12.2 All Models All Tiers 1G
+
+# Manual trigger only. Nothing builds on push.
+# Matrix: 3 models (R4S Standard / R4S Enterprise / R4SE) x
+# 4 tiers (Slim / Full / Plus / Docker) = 12 images, 1G partition.
+# Each tier job builds all 3 models in one multi-profile build.
+# Upstream checked 2026-12-12: ImmortalWrt v25.12.2 is latest,
+# MaoFan v1.2.0 is latest, OpenClash upstream v0.48.002 is newer
+# than the feed version and is integrated below (pinned commit).
+# Plus extras come from the official ImmortalWrt feeds only.
+# CPU overclock OPPs (big 2.208 GHz / little 1.8 GHz) come from
+# ImmortalWrt patch 992; default caps stay 2016/1608 MHz.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build (${{ matrix.tier }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        tier: [slim, full, plus, docker]
+    steps:
+      - name: Checkout builder repo
+        uses: actions/checkout@v4
+
+      - name: Free disk space and show resources
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+          nproc && free -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ack antlr3 asciidoc autoconf automake autopoint \
+            binutils bison build-essential bzip2 ccache clang cmake cpio curl \
+            device-tree-compiler flex gawk gcc-multilib g++-multilib gettext \
+            genisoimage git gperf haveged help2man intltool libc6-dev-i386 \
+            libelf-dev libfuse-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev \
+            libssl-dev libtool llvm lrzsz mkisofs msmtp nano ninja-build \
+            p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply \
+            python3-docutils python3-pyelftools qemu-utils re2c rsync scons \
+            squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip \
+            vim wget xmlto xxd zlib1g-dev zstd
+
+      - name: Clone official ImmortalWrt v25.12.2 (pinned tag)
+        run: |
+          git clone --depth 1 --branch v25.12.2 https://github.com/immortalwrt/immortalwrt.git openwrt
+          cd openwrt && git describe --tags --always && git rev-parse HEAD
+
+      - name: Verify RK3399 overclock OPP patch present in pinned tree
+        run: |
+          patch_file=openwrt/target/linux/rockchip/patches-6.12/992-rockchip-rk3399-overclock-to-2.2-1.8-GHz.patch
+          test -f "$patch_file" || { echo 'MISSING overclock patch 992'; exit 1; }
+          grep -q '2208000000' "$patch_file" || { echo 'big-core 2.208GHz OPP missing'; exit 1; }
+          grep -q '1800000000' "$patch_file" || { echo 'little-core 1.8GHz OPP missing'; exit 1; }
+          grep -A2 '"rockchip,rk3399")' openwrt/package/emortal/cpufreq/files/cpufreq.uci
+
+      - name: Update and install official feeds only
+        working-directory: openwrt
+        run: |
+          cat feeds.conf.default
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Patch rust feed to not download CI LLVM (404 workaround)
+        working-directory: openwrt
+        run: |
+          sed -i 's/--set=llvm\.download-ci-llvm=true/--set=llvm.download-ci-llvm=false/' feeds/packages/lang/rust/Makefile
+          grep -n 'download-ci-llvm' feeds/packages/lang/rust/Makefile
+          ! grep -q 'download-ci-llvm=true' feeds/packages/lang/rust/Makefile
+
+      - name: Add MaoFan theme packages (pinned commit, audited)
+        run: |
+          git clone https://github.com/huladabang/luci-theme-maofan.git maofan-src
+          cd maofan-src && git checkout 938b93a515b83aab98c50393a21174984af80de6
+          test "$(git rev-parse HEAD)" = "938b93a515b83aab98c50393a21174984af80de6"
+          cd ..
+          for pkg in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
+            cp -r "maofan-src/packages/$pkg" "openwrt/package/$pkg"
+            test -f "openwrt/package/$pkg/Makefile"
+          done
+
+      - name: Replace feed OpenClash with upstream v0.48.002 (pinned)
+        run: |
+          git clone https://github.com/vernesong/OpenClash.git openclash-src
+          cd openclash-src && git checkout e553e82e01c697aefbe1555261a503f425e00ccd
+          test "$(git rev-parse HEAD)" = "e553e82e01c697aefbe1555261a503f425e00ccd"
+          grep -qx 'PKG_VERSION:=0.48.002' luci-app-openclash/Makefile
+          cd ..
+          feed_dir=openwrt/feeds/luci/applications/luci-app-openclash
+          test -d "$feed_dir" || { echo "feed OpenClash dir missing: $feed_dir"; exit 1; }
+          grep -E '^PKG_VERSION' "$feed_dir/Makefile" || true
+          rm -rf "$feed_dir"
+          cp -r openclash-src/luci-app-openclash "$feed_dir"
+          grep -qx 'PKG_VERSION:=0.48.002' "$feed_dir/Makefile"
+
+      - name: Apply config seed and first-boot overlay
+        run: |
+          cp "config-${{ matrix.tier }}.seed" openwrt/.config
+          cp -r files openwrt/files
+          test -f openwrt/files/www/luci-static/maofan/cat-logo.svg
+          test -f openwrt/files/www/luci-static/maofan/cascade.css
+          cd openwrt && make defconfig
+
+      - name: Verify devices and every seed package survived defconfig
+        run: |
+          cd openwrt
+          grep -qx 'CONFIG_TARGET_ROOTFS_PARTSIZE=1024' .config || { echo 'ROOTFS_PARTSIZE is not 1024 (1G)'; exit 1; }
+          grep -qx 'CONFIG_TARGET_ROOTFS_SQUASHFS=y' .config || { echo 'ROOTFS is not SquashFS'; exit 1; }
+          for dev in friendlyarm_nanopi-r4s friendlyarm_nanopi-r4s-enterprise friendlyarm_nanopi-r4se; do
+            grep -qx "CONFIG_TARGET_DEVICE_rockchip_armv8_DEVICE_${dev}=y" .config || { echo "MISSING device profile: $dev"; exit 1; }
+          done
+          grep -qx '# CONFIG_RUBY_ENABLE_YJIT is not set' .config || { echo 'RUBY YJIT still enabled'; exit 1; }
+          grep -qx 'CONFIG_VERSION_DIST="SkyfireWrt"' .config || { echo 'VERSION_DIST not SkyfireWrt'; exit 1; }
+          grep -qx 'CONFIG_VERSION_NUMBER="25.12.2"' .config || { echo 'VERSION_NUMBER not 25.12.2'; exit 1; }
+          fail=0
+          while IFS= read -r line; do
+            pkg="${line#CONFIG_PACKAGE_}"; pkg="${pkg%=y}"
+            if grep -qx "CONFIG_PACKAGE_${pkg}=y" .config; then
+              :
+            elif [ "$pkg" = "nftables-json" ] && grep -qxE 'CONFIG_PACKAGE_nftables(-json)?=y' .config; then
+              :
+            elif case "$pkg" in luci-i18n-*-zh-cn) true;; *) false;; esac; then
+              echo "WARN missing i18n (page may stay English): $pkg"
+            else
+              echo "MISSING selected package after defconfig: $pkg"; fail=1
+            fi
+          done <<EOF
+          $(grep -E '^CONFIG_PACKAGE_[A-Za-z0-9_.+-]+=y$' "../config-${{ matrix.tier }}.seed")
+          EOF
+          [ "$fail" -eq 0 ] || exit 1
+          echo "All seed packages present for tier ${{ matrix.tier }}"
+
+      - name: Download sources
+        working-directory: openwrt
+        run: make download -j8
+
+      - name: Compile
+        working-directory: openwrt
+        run: make -j"$(nproc)" || make -j1 V=s
+
+      - name: Collect images and verify versions
+        run: |
+          tier="${{ matrix.tier }}"
+          case "$tier" in
+            slim) Tier=Slim;; full) Tier=Full;; plus) Tier=Plus;; docker) Tier=Docker;;
+          esac
+          mkdir -p out
+          bindir="openwrt/bin/targets/rockchip/armv8"
+          ls -lh "$bindir"
+          shopt -s nullglob
+          mans=( "$bindir"/*.manifest )
+          if [ "${#mans[@]}" -lt 1 ]; then echo 'MISSING manifest'; exit 1; fi
+          # Multi-profile builds share one manifest (same package set).
+          man="${mans[0]}"
+          grep -qx 'luci-app-openclash - 0.48.002' "$man" || { echo 'OpenClash version in manifest is not 0.48.002'; grep openclash "$man"; exit 1; }
+          grep -q '^luci-theme-maofan - 1.2.0' "$man" || { echo 'MaoFan version in manifest is not 1.2.0'; exit 1; }
+          if [ "$tier" = "slim" ]; then
+            for bad in luci-app-homeproxy tailscale luci-app-passwall luci-app-daed luci-app-dockerman; do
+              if grep -q "^${bad} - " "$man"; then echo "Slim must not contain $bad"; exit 1; fi
+            done
+          fi
+          if [ "$tier" = "plus" ] || [ "$tier" = "docker" ]; then
+            for need in luci-app-passwall luci-app-daed luci-app-smartdns luci-app-homeproxy; do
+              grep -q "^${need} - " "$man" || { echo "Plus/Docker missing $need"; exit 1; }
+            done
+          fi
+          if [ "$tier" = "docker" ]; then
+            grep -q '^luci-app-dockerman - ' "$man" || { echo 'Docker tier missing dockerman'; exit 1; }
+            grep -q '^dockerd - ' "$man" || { echo 'Docker tier missing dockerd'; exit 1; }
+          fi
+          for pair in "friendlyarm_nanopi-r4s:R4S-Standard" "friendlyarm_nanopi-r4s-enterprise:R4S-Enterprise" "friendlyarm_nanopi-r4se:R4SE"; do
+            dev="${pair%%:*}"; model="${pair##*:}"
+            imgs=( "$bindir"/*-"${dev}"-squashfs-sysupgrade.img.gz )
+            if [ "${#imgs[@]}" -ne 1 ]; then echo "MISSING or ambiguous image for $dev (found ${#imgs[@]}): ${imgs[*]}"; exit 1; fi
+            cp "${imgs[0]}" "out/SkyfireWrt-25.12.2-${model}-${Tier}-1G.img.gz"
+            cp "$man" "out/SkyfireWrt-25.12.2-${model}-${Tier}-1G.manifest"
+          done
+          cp openwrt/.config "out/build-${Tier}-1G.config"
+          ls -lh out/
+          df -h /
+
+      - name: Upload tier artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: skyfirewrt-25.12.2-${{ matrix.tier }}-1g-20261212
+          path: out/
+          retention-days: 14
+
+  merge:
+    name: merge and publish release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout builder repo
+        uses: actions/checkout@v4
+
+      - name: Download all tier artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: skyfirewrt-25.12.2-*-1g-20261212
+          path: dl
+          merge-multiple: true
+
+      - name: Verify 12 images and build checksums
+        run: |
+          mkdir -p out
+          cp dl/SkyfireWrt-25.12.2-*-1G.img.gz dl/SkyfireWrt-25.12.2-*-1G.manifest dl/build-*-1G.config out/
+          cd out
+          ls -lh
+          imgs=( SkyfireWrt-25.12.2-*-1G.img.gz )
+          mans=( SkyfireWrt-25.12.2-*-1G.manifest )
+          echo "images=${#imgs[@]} manifests=${#mans[@]}"
+          [ "${#imgs[@]}" -eq 12 ] || { echo 'expected 12 images'; exit 1; }
+          [ "${#mans[@]}" -eq 12 ] || { echo 'expected 12 manifests'; exit 1; }
+          for model in R4S-Standard R4S-Enterprise R4SE; do
+            for tier in Slim Full Plus Docker; do
+              test -f "SkyfireWrt-25.12.2-${model}-${tier}-1G.img.gz" || { echo "missing ${model} ${tier}"; exit 1; }
+            done
+          done
+          sha256sum SkyfireWrt-25.12.2-*-1G.img.gz SkyfireWrt-25.12.2-*-1G.manifest build-*-1G.config > SHA256SUMS-1G
+          cat SHA256SUMS-1G
+          sha256sum -c SHA256SUMS-1G
+
+      - name: Upload combined artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: skyfirewrt-25.12.2-all-models-all-tiers-1g-20261212
+          path: out/
+          retention-days: 14
+
+      - name: Publish dated release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v25.12.2-20261212"
+          title="SkyfireWrt 25.12.2 (2026-12-12)"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" out/* --clobber
+            gh release edit "$tag" --title "$title" --notes-file release-notes-20261212.md
+          else
+            gh release create "$tag" out/* --title "$title" --notes-file release-notes-20261212.md
+          fi
+          gh release view "$tag"
