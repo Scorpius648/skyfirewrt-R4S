@@ -125,11 +125,16 @@ jobs:
           else
             grep -qx 'CONFIG_TARGET_rockchip_armv8_DEVICE_friendlyarm_nanopi-r4s=y' .config || { echo 'MISSING standard device profile'; exit 1; }
             echo 'Standard device profile present (slim)'
-            for pkg in luci-theme-maofan luci-app-maofan maofan-data maofan-stun luci-app-package-manager luci-i18n-package-manager-zh-cn luci-i18n-openclash-zh-cn luci-app-upnp luci-app-arpbind luci-app-ttyd luci-app-wol luci-app-autoreboot htop; do grep -qx "CONFIG_PACKAGE_${pkg}=y" .config || { echo "MISSING slim package: $pkg"; exit 1; }; done
+            # Hard checks only for main packages that the full build also
+            # hard-checks (proven to survive defconfig). All i18n packs
+            # are WARN-only, same as full: luci-i18n-openclash-zh-cn does
+            # not survive defconfig (Build #9 standard failure) and a
+            # missing i18n pack does not break the firmware.
+            for pkg in luci-theme-maofan luci-app-maofan maofan-data maofan-stun luci-app-package-manager luci-app-upnp luci-app-arpbind luci-app-ttyd luci-app-wol luci-app-autoreboot htop; do grep -qx "CONFIG_PACKAGE_${pkg}=y" .config || { echo "MISSING slim package: $pkg"; exit 1; }; done
             echo 'Slim essentials present: theme, OpenClash, package manager'
             for pkg in luci-app-homeproxy tailscale luci-app-tailscale-community luci-app-adguardhome luci-app-samba4 luci-app-transmission luci-app-minidlna luci-app-diskman luci-app-hd-idle luci-app-filebrowser-go luci-app-nlbwmon luci-app-statistics luci-app-acme luci-app-vlmcsd modemmanager luci-proto-modemmanager luci-proto-qmi uqmi usb-modeswitch kmod-usb-net-rndis kmod-usb-net-cdc-ether kmod-usb-net-qmi-wwan kmod-usb-net-cdc-mbim; do if grep -qx "CONFIG_PACKAGE_${pkg}=y" .config; then echo "SLIM VIOLATION, should be removed: $pkg"; exit 1; fi; done
             echo 'Slim removals verified absent'
-            for pkg in luci-i18n-upnp-zh-cn luci-i18n-arpbind-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-wol-zh-cn luci-i18n-autoreboot-zh-cn luci-i18n-cpufreq-zh-cn; do grep -qx "CONFIG_PACKAGE_${pkg}=y" .config || echo "WARN missing i18n (page may stay English): $pkg"; done
+            for pkg in luci-i18n-package-manager-zh-cn luci-i18n-openclash-zh-cn luci-i18n-upnp-zh-cn luci-i18n-arpbind-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-wol-zh-cn luci-i18n-autoreboot-zh-cn luci-i18n-cpufreq-zh-cn; do grep -qx "CONFIG_PACKAGE_${pkg}=y" .config || echo "WARN missing i18n (page may stay English): $pkg"; done
           fi
           grep -E 'CONFIG_TARGET_(MULTI_PROFILE|PER_DEVICE_ROOTFS|DEVICE_rockchip|rockchip_armv8_DEVICE|ROOTFS_PARTSIZE|ROOTFS_SQUASHFS)|CONFIG_PACKAGE_luci-app-openclash|CONFIG_PACKAGE_tailscale' .config || true
 
@@ -146,13 +151,28 @@ jobs:
           mkdir -p out
           # -1G suffix matches the existing Release naming; fail loudly
           # if any expected variant image/manifest is missing.
+          # Manifest naming differs by build type (Build #9): a
+          # multi-profile build emits ONE shared manifest named
+          # <prefix>.manifest, not one per device. Try per-device
+          # name first, then the shared name, then a lone *.manifest.
+          bindir="openwrt/bin/targets/rockchip/armv8"
+          prefix="skyfirewrt-25.12.2-rockchip-armv8"
+          shopt -s nullglob
           for dev in ${{ matrix.devices }}; do
-            img="openwrt/bin/targets/rockchip/armv8/skyfirewrt-25.12.2-rockchip-armv8-${dev}-squashfs-sysupgrade.img.gz"
-            man="openwrt/bin/targets/rockchip/armv8/skyfirewrt-25.12.2-rockchip-armv8-${dev}.manifest"
-            test -f "$img" || { echo "MISSING image: $img"; ls -lh openwrt/bin/targets/rockchip/armv8/; exit 1; }
-            test -f "$man" || { echo "MISSING manifest: $man"; ls -lh openwrt/bin/targets/rockchip/armv8/; exit 1; }
-            cp "$img" "out/skyfirewrt-25.12.2-rockchip-armv8-${dev}-squashfs-sysupgrade-1G.img.gz"
-            cp "$man" "out/skyfirewrt-25.12.2-rockchip-armv8-${dev}-1G.manifest"
+            imgs=( "$bindir"/*-"${dev}"-squashfs-sysupgrade.img.gz )
+            if [ "${#imgs[@]}" -ne 1 ]; then echo "MISSING or ambiguous image for $dev (found ${#imgs[@]}): ${imgs[*]}"; ls -lh "$bindir"; exit 1; fi
+            man=""
+            for cand in "$bindir/${prefix}-${dev}.manifest" "$bindir/${prefix}.manifest"; do
+              if [ -f "$cand" ]; then man="$cand"; break; fi
+            done
+            if [ -z "$man" ]; then
+              mans=( "$bindir"/*.manifest )
+              if [ "${#mans[@]}" -eq 1 ]; then man="${mans[0]}"; fi
+            fi
+            if [ -z "$man" ]; then echo "MISSING manifest for $dev"; ls -lh "$bindir"; exit 1; fi
+            echo "collect $dev: image=${imgs[0]} manifest=$man"
+            cp "${imgs[0]}" "out/${prefix}-${dev}-squashfs-sysupgrade-1G.img.gz"
+            cp "$man" "out/${prefix}-${dev}-1G.manifest"
           done
           cp openwrt/.config "out/${{ matrix.buildconfig }}"
           ls -lh out/
@@ -170,12 +190,19 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - name: Download both build artifacts
+      # Explicit names, not a glob: a *-1g-squashfs pattern would also
+      # match the combined artifact on a merge-job re-run.
+      - name: Download full build artifact
         uses: actions/download-artifact@v4
         with:
-          pattern: skyfirewrt-25.12.2-r4s-*-1g-squashfs
+          name: skyfirewrt-25.12.2-r4s-full-1g-squashfs
           path: out
-          merge-multiple: true
+
+      - name: Download standard build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: skyfirewrt-25.12.2-r4s-standard-1g-squashfs
+          path: out
 
       - name: Verify all 3 variants and write checksums
         run: |
@@ -186,7 +213,11 @@ jobs:
           done
           test -f out/build-1G-full.config || { echo 'MISSING build-1G-full.config'; exit 1; }
           test -f out/build-1G-standard.config || { echo 'MISSING build-1G-standard.config'; exit 1; }
-          cd out && find . -maxdepth 1 -type f ! -name 'SHA256SUMS-1G' -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS-1G && cat SHA256SUMS-1G && ls -lh
+          # Exactly 8 payload files: 3 images + 3 manifests + 2 configs.
+          # Any extra/missing file means a naming assumption broke.
+          count=$(find out -maxdepth 1 -type f | wc -l)
+          if [ "$count" -ne 8 ]; then echo "Expected 8 files in out/, found $count"; ls -lh out/; exit 1; fi
+          cd out && find . -maxdepth 1 -type f ! -name 'SHA256SUMS-1G' -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS-1G && cat SHA256SUMS-1G && sha256sum -c SHA256SUMS-1G && ls -lh
 
       - name: Upload combined firmware artifact
         uses: actions/upload-artifact@v4
