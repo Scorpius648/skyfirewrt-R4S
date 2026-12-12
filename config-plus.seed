@@ -124,7 +124,14 @@ CONFIG_PACKAGE_luci-app-daed=y
 # KERNEL_DEBUG_INFO && !KERNEL_DEBUG_INFO_REDUCED -- REDUCED is on
 # by default, so BTF (and daed) vanished. Verified locally with
 # make defconfig on the pinned v25.12.2 tree.
-CONFIG_BPF_TOOLCHAIN_BUILD_LLVM=y
+# Run 48900339450 plus/docker hit the 5h50m job timeout in Compile:
+# BUILD_LLVM compiles LLVM from source for hours. Use the runner's
+# apt clang/llvm-18 as host BPF toolchain instead (DEVEL=y is required
+# or USE_LLVM_BUILD defaults back on when no prebuilt llvm-bpf exists).
+# Verified locally: defconfig keeps daed, package set unchanged.
+CONFIG_DEVEL=y
+CONFIG_BPF_TOOLCHAIN_HOST=y
+CONFIG_BPF_TOOLCHAIN_HOST_PATH="/usr/lib/llvm-18"
 CONFIG_KERNEL_DEBUG_INFO=y
 # CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set
 CONFIG_KERNEL_DEBUG_INFO_BTF=y
