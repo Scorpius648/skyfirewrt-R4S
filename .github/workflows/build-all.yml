@@ -124,6 +124,20 @@ jobs:
         run: |
           cp "config-${{ matrix.tier }}.seed" openwrt/.config
           cp -r files openwrt/files
+          if [ "${{ matrix.tier }}" = "plus" ] || [ "${{ matrix.tier }}" = "docker" ]; then
+            # luci-app-openvpn-server and openvpn-openssl both ship
+            # etc/config/openvpn; apk refuses the overwrite and
+            # package/install failed in run 48938937744 (plus+docker).
+            # Ship the LuCI server template via the files overlay
+            # instead (overlay wins over package files, no apk clash).
+            ovpn_cfg=openwrt/feeds/luci/applications/luci-app-openvpn-server/root/etc/config/openvpn
+            test -f "$ovpn_cfg" || { echo "luci openvpn config missing: $ovpn_cfg"; exit 1; }
+            mkdir -p openwrt/files/etc/config
+            cp "$ovpn_cfg" openwrt/files/etc/config/openvpn
+            rm "$ovpn_cfg"
+            grep -q "config openvpn 'myvpn'" openwrt/files/etc/config/openvpn
+            test ! -f "$ovpn_cfg"
+          fi
           test -f openwrt/files/www/luci-static/maofan/cat-logo.svg
           test -f openwrt/files/www/luci-static/maofan/cascade.css
           cd openwrt && make defconfig
