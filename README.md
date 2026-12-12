@@ -40,10 +40,10 @@
 
 机型：🔵 R4S 标准版 Standard / 🔴 R4S 企业版 Enterprise / 🟣 R4SE
 
-- **Slim 精简**：基础功能 + 主题 + OpenClash + 软件包管理器
-- **Full 全插件**：常用插件全套
-- **Plus 高大全**：代理插件拉满，啥都有，默认只开 OpenClash
-- **Docker**：Plus + Docker
+- **Lite 乞丐版**：基础功能 + 主题 + OpenClash + 软件包管理器
+- **Stable 稳定版**：常用插件全套
+- **Formal 正式版**：代理插件拉满，啥都有，默认只开 OpenClash
+- **Docker 版**：Formal + Docker
 
 包名 `SkyfireWrt-25.12.2-<机型>-<档位>-1G.img.gz`，照自己机型和档位下。
 
@@ -61,7 +61,7 @@
 
 | 分类 | 服务 |
 |---|---|
-| 🚀 代理与远程 | OpenClash、HomeProxy（默认禁用）、Tailscale；Plus 另有 PassWall、daed（默认禁用） |
+| 🚀 代理与远程 | OpenClash、HomeProxy（默认禁用）、Tailscale；Formal 另有 PassWall、daed（默认禁用） |
 | 🛡️ 网络工具 | AdGuard Home、UPnP、流量监控、统计图表、IP/MAC 绑定、网络唤醒 |
 | 📁 文件与媒体 | 文件管理器、Samba、磁盘管理、硬盘休眠、Transmission、DLNA |
 | 🐳 系统工具 | 网页终端、软件包管理、定时重启、KMS、证书管理、htop；Docker 版另有 Docker、Dockerman |
