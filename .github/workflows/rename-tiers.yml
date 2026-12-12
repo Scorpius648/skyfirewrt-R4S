@@ -1,0 +1,62 @@
+name: Rename release tiers
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  rename:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v25.12.2-20261212
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rename assets, notes and README
+        run: |
+          set -euo pipefail
+          ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id)
+          echo "release id $ID"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$ID/assets" --jq '.[] | [.id,.name] | @tsv' > /tmp/assets.tsv
+          cat /tmp/assets.tsv
+          echo "img.gz: $(grep -c '\.img\.gz$' /tmp/assets.tsv)"
+          echo "manifest: $(grep -c '\.manifest$' /tmp/assets.tsv)"
+          python3 - <<'PY'
+          import os, subprocess
+          repo=os.environ['GITHUB_REPOSITORY']
+          for line in open('/tmp/assets.tsv'):
+              aid,name=line.rstrip('\n').split('\t')
+              new=name.replace('-Slim-','-Lite-').replace('-Full-','-Stable-').replace('-Plus-','-Formal-')
+              if new!=name:
+                  print('rename',name,'->',new)
+                  subprocess.run(['gh','api','-X','PATCH',f'repos/{repo}/releases/assets/{aid}','-f',f'name={new}'],check=True,capture_output=True,text=True)
+          PY
+          mkdir -p /tmp/rel
+          gh release download "$TAG" -p SHA256SUMS-1G -D /tmp/rel --clobber
+          sed -i 's/-Slim-/-Lite-/g; s/-Full-/-Stable-/g; s/-Plus-/-Formal-/g' /tmp/rel/SHA256SUMS-1G
+          cat /tmp/rel/SHA256SUMS-1G
+          gh release delete-asset "$TAG" SHA256SUMS-1G -y
+          gh release upload "$TAG" /tmp/rel/SHA256SUMS-1G
+          gh release view "$TAG" --json body -q .body > /tmp/notes.md
+          sed -i 's/Slim 精简/Lite 乞丐版/g; s/Full 全插件/Stable 稳定版/g; s/Plus 高大全/Formal 正式版/g; s/Plus 新增/Formal 新增/g; s/Docker 版为 Plus/Docker 版为 Formal/g; s/Docker：Plus + Docker/Docker 版：Formal + Docker/g' /tmp/notes.md
+          cat /tmp/notes.md
+          gh release edit "$TAG" --notes-file /tmp/notes.md
+          python3 - <<'PY'
+          import pathlib
+          p=pathlib.Path('README.md'); s=p.read_text()
+          s=s.replace('**Slim 精简**','**Lite 乞丐版**').replace('**Full 全插件**','**Stable 稳定版**').replace('**Plus 高大全**','**Formal 正式版**').replace('**Docker**：Plus + Docker','**Docker 版**：Formal + Docker').replace('Plus 另有','Formal 另有')
+          p.write_text(s)
+          PY
+          if ! git diff --quiet README.md; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add README.md
+            git commit -m 'docs: rename tiers to Lite/Stable/Formal/Docker'
+            git push
+          fi
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$ID/assets" --jq '.[].name' | sort > /tmp/final.txt
+          cat /tmp/final.txt
+          echo "final img.gz: $(grep -c '\.img\.gz$' /tmp/final.txt)"
+          echo "final manifest: $(grep -c '\.manifest$' /tmp/final.txt)"
+          if grep -E 'Slim|Full|Plus' /tmp/final.txt; then echo 'OLD NAME REMAINS'; exit 1; fi
+          if grep -E '高大全|Slim|Plus' README.md /tmp/notes.md /tmp/rel/SHA256SUMS-1G; then echo 'OLD NAME REMAINS IN TEXT'; exit 1; fi
+          echo RENAME_OK
