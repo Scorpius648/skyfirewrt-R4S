@@ -21,7 +21,7 @@ jobs:
   build:
     name: build (${{ matrix.tier }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 350
+    timeout-minutes: 358
     strategy:
       fail-fast: false
       matrix:
@@ -42,7 +42,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ack antlr3 asciidoc autoconf automake autopoint \
             binutils bison build-essential bzip2 ccache clang cmake cpio curl \
-            device-tree-compiler flex gawk gcc-multilib g++-multilib gettext \
+            clang-18 llvm-18 device-tree-compiler flex gawk gcc-multilib g++-multilib gettext \
             genisoimage git gperf haveged help2man intltool libc6-dev-i386 \
             libelf-dev libfuse-dev libglib2.0-dev libgmp3-dev libltdl-dev \
             libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev \
@@ -139,6 +139,16 @@ jobs:
           grep -qx '# CONFIG_RUBY_ENABLE_YJIT is not set' .config || { echo 'RUBY YJIT still enabled'; exit 1; }
           grep -qx 'CONFIG_VERSION_DIST="SkyfireWrt"' .config || { echo 'VERSION_DIST not SkyfireWrt'; exit 1; }
           grep -qx 'CONFIG_VERSION_NUMBER="25.12.2"' .config || { echo 'VERSION_NUMBER not 25.12.2'; exit 1; }
+          if [ "${{ matrix.tier }}" = "plus" ] || [ "${{ matrix.tier }}" = "docker" ]; then
+            # daed needs a BPF toolchain; building LLVM from source blew
+            # the 5h50m timeout in run 48900339450. Host clang-18 only.
+            grep -qx 'CONFIG_USE_LLVM_HOST=y' .config || { echo 'USE_LLVM_HOST not set'; exit 1; }
+            ! grep -qx 'CONFIG_USE_LLVM_BUILD=y' .config || { echo 'USE_LLVM_BUILD still on (would compile LLVM)'; exit 1; }
+            for tool in clang llc llvm-strip; do
+              test -x "/usr/lib/llvm-18/bin/$tool" || { echo "host BPF tool missing: $tool"; exit 1; }
+            done
+            /usr/lib/llvm-18/bin/clang --version | head -1
+          fi
           fail=0
           while IFS= read -r line; do
             pkg="${line#CONFIG_PACKAGE_}"; pkg="${pkg%=y}"
@@ -163,7 +173,12 @@ jobs:
 
       - name: Compile
         working-directory: openwrt
-        run: make -j"$(nproc)" || make -j1 V=s
+        # Parallel verbose retry, not -j1: in run 48900339450 plus
+        # failed package/install in parallel make, then -j1 V=s spent
+        # hours redoing the kernel single-threaded and hit the job
+        # timeout without ever showing the failing package. A parallel
+        # V=s retry skips finished packages and surfaces the error.
+        run: make -j"$(nproc)" || make -j"$(nproc)" V=s
 
       - name: Collect images and verify versions
         run: |
